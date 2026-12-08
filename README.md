@@ -30,6 +30,3 @@ All calls go through a small proxy, so no API key ships in the app. Price and to
 - Seeker Genesis Token and SKR detection for the Seeker badge and perks.
 - Camera QR scanning of addresses and Solana Pay links, and Android push notifications.
 
-## Credits
-
-The name-matching logic is adapted from QVault, an earlier unfinished project by the same author. Everything else is new.
