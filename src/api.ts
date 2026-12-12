@@ -9,3 +9,6 @@ async function get(path: string, q: Record<string, any> = {}) {
 }
 export const portfolio = (address: string) => get('/api/portfolio', { address });
 export const check = (q: Record<string, any>) => get('/api/check', q);
+export const activity = (address: string, limit = 15) => get('/api/activity', { address, limit });
+export const perks = (address: string) => get('/api/perks', { address });
+export const registerPush = (address: string, token: string) => get('/api/register', { address, token });

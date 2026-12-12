@@ -1,6 +1,6 @@
 import { Buffer } from 'buffer';
 import { transact, Web3MobileWallet } from '@solana-mobile/mobile-wallet-adapter-protocol-web3js';
-import { Connection, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction } from '@solana/web3.js';
+import { Connection, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction, TransactionInstruction } from '@solana/web3.js';
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferCheckedInstruction, getAssociatedTokenAddressSync } from '@solana/spl-token';
 
 const RPC = process.env.EXPO_PUBLIC_SOLANA_RPC || 'https://api.mainnet-beta.solana.com';
@@ -13,7 +13,7 @@ export const connect = () => transact(async (w: Web3MobileWallet) => {
   return { address: new PublicKey(Buffer.from(a.accounts[0].address, 'base64')).toBase58(), authToken: a.auth_token };
 });
 
-export async function sendTransfer(p: { authToken: string; from: string; to: string; mint?: string; amount: number; decimals: number }) {
+export async function sendTransfer(p: { authToken: string; from: string; to: string; mint?: string; amount: number; decimals: number; memo?: string }) {
   const conn = new Connection(RPC, 'confirmed'), from = new PublicKey(p.from), to = new PublicKey(p.to), ixs: any[] = [];
   if (!p.mint || p.mint === 'SOL') ixs.push(SystemProgram.transfer({ fromPubkey: from, toPubkey: to, lamports: Math.round(p.amount * LAMPORTS_PER_SOL) }));
   else {
@@ -22,6 +22,7 @@ export async function sendTransfer(p: { authToken: string; from: string; to: str
     ixs.push(createAssociatedTokenAccountIdempotentInstruction(from, dst, to, mint, prog),
       createTransferCheckedInstruction(src, mint, dst, from, BigInt(Math.round(p.amount * 10 ** p.decimals)), p.decimals, [], prog));
   }
+  if (p.memo) ixs.push(new TransactionInstruction({ programId: new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr'), keys: [], data: Buffer.from(p.memo) })); // onchain Vouch receipt
   const { blockhash } = await conn.getLatestBlockhash();
   const tx = new Transaction({ feePayer: from, recentBlockhash: blockhash }).add(...ixs);
   return transact(async (w: Web3MobileWallet) => {
