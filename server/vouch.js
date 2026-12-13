@@ -224,6 +224,32 @@ if (!DEMO) setInterval(async () => {
   }
 }, 60000);
 
+
+// ---------- live markets for the landing page ----------
+const CHAINS = ['solana', 'ethereum', 'bitcoin', 'binancecoin', 'avalanche-2', 'sui', 'tron', 'the-open-network'];
+const SOLTOK = ['jupiter-exchange-solana', 'bonk', 'dogwifcoin', 'pyth-network', 'jito-governance-token', 'raydium'];
+let skrId = null, mcache = { t: 0, body: null };
+const demoMarkets = () => {
+  const r = (id, symbol, name, price, change24h) => ({ id, symbol, name, image: null, price, change24h });
+  const sol = r('solana', 'SOL', 'Solana', 142.3, 2.4), skr = r('seeker', 'SKR', 'Seeker', 0.021, -1.2);
+  return { mode: 'demo', updated: Date.now(), hero: [sol, skr], chains: [sol, r('ethereum', 'ETH', 'Ethereum', 3180, 1.1), r('bitcoin', 'BTC', 'Bitcoin', 98400, 0.6), r('binancecoin', 'BNB', 'BNB', 702, -0.4), r('avalanche-2', 'AVAX', 'Avalanche', 38.2, 3.2), r('sui', 'SUI', 'Sui', 4.1, -2.2), r('tron', 'TRX', 'TRON', 0.27, 0.3), r('the-open-network', 'TON', 'Toncoin', 5.9, 1.5)], tokens: [skr, r('jupiter-exchange-solana', 'JUP', 'Jupiter', 0.82, 4.2), r('bonk', 'BONK', 'Bonk', 0.000028, -3.1), r('dogwifcoin', 'WIF', 'dogwifhat', 1.9, 2.7), r('pyth-network', 'PYTH', 'Pyth', 0.31, 1.9), r('raydium', 'RAY', 'Raydium', 2.6, 0.8)] };
+};
+async function markets() {
+  if (DEMO) return demoMarkets();
+  if (mcache.body && Date.now() - mcache.t < 60000) return mcache.body;
+  if (skrId === null) {
+    const c = ((await cg('/search?query=SKR').catch(() => null))?.coins || []).filter((x) => (x.symbol || '').toUpperCase() === 'SKR');
+    skrId = (c.find((x) => /seeker/i.test(x.name)) || c.sort((a, b) => (a.market_cap_rank || 1e9) - (b.market_cap_rank || 1e9))[0])?.id || '';
+  }
+  const ids = [...CHAINS, ...(skrId ? [skrId] : []), ...SOLTOK];
+  const rows = (await cg('/coins/markets?vs_currency=usd&per_page=50&price_change_percentage=24h&ids=' + ids.join(','))) || [];
+  const by = Object.fromEntries(rows.map((x) => [x.id, { id: x.id, symbol: (x.symbol || '').toUpperCase(), name: x.name, image: x.image, price: x.current_price, change24h: x.price_change_percentage_24h }]));
+  const pick = (l) => l.map((i) => by[i]).filter(Boolean);
+  const body = { mode: 'live', updated: Date.now(), hero: pick(['solana', skrId]), chains: pick(CHAINS), tokens: pick([skrId, ...SOLTOK]) };
+  mcache = { t: Date.now(), body };
+  return body;
+}
+
 // ---------- entry points ----------
 const html = () => { const s = fs.readFileSync(__filename, 'utf8'), a = '/*' + 'HTML', b = 'HTML' + '*/'; return s.slice(s.lastIndexOf(a) + a.length, s.lastIndexOf(b)); };
 const [, , cmd, ...rest] = process.argv;
@@ -250,6 +276,7 @@ if (cmd === 'test') {
       if (u.pathname === '/api/perks') return json(res, 200, await perks(u.searchParams.get('address')));
       if (u.pathname === '/api/register') return json(res, 200, register(u.searchParams.get('address'), u.searchParams.get('token')));
       if (u.pathname === '/api/push-test' && process.env.PUSH_TEST === '1') { const w = watchers.get(u.searchParams.get('address')); if (w) await pushTo(w.tokens, 'Vouch alert', 'Test alert: if you can read this, alerts work.'); return json(res, 200, { sent: !!w }); }
+      if (u.pathname === '/api/markets') return json(res, 200, await markets());
       if (u.pathname === '/api/health') return json(res, 200, { ok: true, mode: DEMO ? 'demo' : 'live' });
       if (u.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(html()); }
       res.writeHead(404).end('Not found');

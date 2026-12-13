@@ -12,3 +12,4 @@ export const check = (q: Record<string, any>) => get('/api/check', q);
 export const activity = (address: string, limit = 15) => get('/api/activity', { address, limit });
 export const perks = (address: string) => get('/api/perks', { address });
 export const registerPush = (address: string, token: string) => get('/api/register', { address, token });
+export const markets = () => get('/api/markets');
