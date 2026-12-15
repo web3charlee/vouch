@@ -48,3 +48,7 @@ All calls go through a small proxy in `server/`, so no API key ships in the APK.
 
 - The repository root is the native Android app (Expo, React Native, TypeScript): `App.tsx` and `src/`.
 - `server/`: the proxy that holds the CoinGecko key and the Solana RPC, and exposes the checks, portfolio, markets, X-ray, names, activity and Seeker perk endpoints.
+
+## Run
+1. Install the APK from the latest release, then connect with Solflare or the Solana Mobile Fake Wallet.
+2. To run from source: in server/, run COINGECKO_API_KEY=... SOLANA_RPC=... node vouch.js. In the app root, copy .env.example to .env, set EXPO_PUBLIC_API_URL, then run npx expo run:android.
