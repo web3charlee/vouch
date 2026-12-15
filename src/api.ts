@@ -13,3 +13,7 @@ export const activity = (address: string, limit = 15) => get('/api/activity', { 
 export const perks = (address: string) => get('/api/perks', { address });
 export const registerPush = (address: string, token: string) => get('/api/register', { address, token });
 export const markets = () => get('/api/markets');
+export const xray = (mint: string) => get('/api/xray', { mint });
+export const nameCheck = (name: string) => get('/api/name/check', { name });
+export const nameClaim = (name: string, address: string, sig: string) => get('/api/name/claim', { name, address, sig });
+export const nameOf = (address: string) => get('/api/name/of', { address });

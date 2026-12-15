@@ -36,11 +36,12 @@ function jw(a, b) {
 }
 const compareNames = (x, y) => { const a = norm(x), b = norm(y), s = a === b ? 1 : jw(a, b); return s === 1 ? 'MATCH' : s >= 0.9 ? 'CLOSE_MATCH' : 'NO_MATCH'; };
 
+const KIND = { paid: 'an address you’ve paid before', saved: 'one of your saved payees', own: 'your own wallet address', seen: 'an address that has sent you funds' };
 function decide(f) {
   const R = [], add = (level, text) => R.push({ level, text }), a = f.address, s = f.asset;
   if (!a.valid) add('stop', 'That doesn’t look like a valid Solana address.');
   else {
-    if (a.lookalikes.length) { const k = a.lookalikes[0]; add('stop', `Forgery suspected. This copies ${k.p} characters at the start and ${k.s} at the end of ${short(k.address)}, an address you’ve paid before. That is how address poisoning works.`); }
+    if (a.lookalikes.length) { const k = a.lookalikes[0]; add('stop', `Forgery suspected. This copies ${k.p} characters at the start and ${k.s} at the end of ${short(k.address)}, ${KIND[k.kind] || 'an address you know'}. That is how address poisoning works.`); }
     if (a.onlyInbound) add('stop', 'This address has only ever sent you funds and you have never paid it. Unsolicited dust from a stranger is a common poisoning trick.');
     if (a.nameVerdict === 'NO_MATCH') add('stop', `The name you entered doesn’t match “${a.registered}”, the name tied to this address.`);
     else if (a.nameVerdict === 'CLOSE_MATCH') add('warn', `Close, not exact: this address is tied to “${a.registered}”. Confirm that is who you mean.`);
@@ -52,6 +53,7 @@ function decide(f) {
   else if (s.status === 'unlisted') add('warn', 'CoinGecko doesn’t list this token, so there is nothing to verify it against.');
   else if (s.status === 'verified') add('ok', `${s.name} (${s.symbol}) is listed on CoinGecko${s.rank ? ', market cap rank ' + s.rank : ''}.`);
   else if (s.status === 'native') add('info', 'Sending SOL, the native coin.');
+  if (s.xray) s.xray.flags.forEach((x) => add(x.level, x.text));
   if (s.rwa) add('warn', 'Tokenized real-world asset. Most only track the price, carry no shareholder rights, and can drift from the real price when markets are closed.');
   if (f.valueUsd >= 1000 && !a.known) add('warn', `About $${Math.round(f.valueUsd).toLocaleString('en')} to a first-time address. Send a small test amount first.`);
   return { verdict: R.some((r) => r.level === 'stop') ? 'STOP' : R.some((r) => r.level === 'warn') ? 'HOLD' : 'CLEAR', reasons: R };
@@ -108,14 +110,21 @@ const demoAsset = (m, e) => !m || m.toUpperCase() === 'SOL' ? { status: 'native'
   : m === D.stock ? { mint: m, status: 'verified', name: 'Sample tokenized stock', symbol: 'STOCKx', price: 402.7, rank: 900, rwa: true }
   : e ? { mint: m, status: 'impostor', expected: e.toUpperCase(), canonical: D.usdc } : { mint: m, status: 'unlisted' };
 
-async function check({ from, to, name, mint, expect, amount }) {
+async function check({ from, to, name, mint, expect, amount, saved }) {
   let target = (to || '').trim(), via = null;
   if (/\.sol$/i.test(target)) { via = target; target = DEMO ? (target.toLowerCase() === 'acme.sol' ? D.payee : '') : await sns('/resolve/' + target.replace(/\.sol$/i, '')) || ''; }
+  else if (/\.vouch$/i.test(target)) { via = target; target = (await resolveName(target.toLowerCase().replace(/\.vouch$/, ''))) || ''; }
   if (!isAddress(from)) throw Object.assign(new Error('Enter your own wallet address in “Bearer wallet”.'), { status: 400 });
-  const valid = isAddress(target), h = DEMO ? { sent: [D.payee], seen: [D.poison] } : await history(from), a = DEMO ? demoAsset(mint, expect) : await asset(mint, expect);
-  const registered = !valid ? null : DEMO ? (target === D.payee ? 'Acme Supplies Ltd' : null) : await sns('/favorite-domain/' + target).then((d) => (d ? (d.reverse || d) + '.sol' : null));
-  const known = h.sent.includes(target), lookalikes = valid && !known ? findLookalikes(target, h.sent.map((address) => ({ address }))) : [];
-  const facts = { valueUsd: (Number(amount) || 0) * (a.price || 0), asset: a, address: { valid, known, registered, lookalikes, nameVerdict: name ? (registered ? compareNames(name, registered.replace(/\.sol$/i, '')) : 'UNVERIFIED') : null, onlyInbound: valid && !known && h.seen.includes(target) } };
+  const valid = isAddress(target), savedList = String(saved || '').split(',').filter(isAddress);
+  const [h, a0] = await Promise.all([DEMO ? { sent: [D.payee], seen: [D.poison] } : history(from), DEMO ? demoAsset(mint, expect) : asset(mint, expect)]);
+  const a = a0.status === 'unlisted' && mint ? { ...a0, xray: await xray(mint).catch(() => null) } : a0;
+  const vname = valid ? await nameOf(target) : null;
+  const registered = !valid ? null : vname ? vname + '.vouch' : DEMO ? (target === D.payee ? 'Acme Supplies Ltd' : null) : await sns('/favorite-domain/' + target).then((d) => (d ? (d.reverse || d) + '.sol' : null));
+  const refs = new Map();
+  [...savedList.map((x) => [x, 'saved']), ...h.sent.map((x) => [x, 'paid']), [from, 'own'], ...h.seen.map((x) => [x, 'seen'])].forEach(([x, k]) => { if (!refs.has(x)) refs.set(x, k); });
+  const known = h.sent.includes(target) || savedList.includes(target);
+  const lookalikes = valid && !known ? findLookalikes(target, [...refs].map(([address, kind]) => ({ address, kind }))) : [];
+  const facts = { valueUsd: (Number(amount) || 0) * (a.price || 0), asset: a, address: { valid, known, registered, lookalikes, nameVerdict: name ? (registered ? compareNames(name, registered.replace(/\.(sol|vouch)$/i, '')) : 'UNVERIFIED') : null, onlyInbound: valid && !known && h.seen.includes(target) } };
   return { ...decide(facts), to: target, via, asset: a, valueUsd: facts.valueUsd, lookalike: lookalikes[0] || null, paid: h.sent.length, demo: DEMO };
 }
 
@@ -234,9 +243,9 @@ const demoMarkets = () => {
   const sol = r('solana', 'SOL', 'Solana', 142.3, 2.4), skr = r('seeker', 'SKR', 'Seeker', 0.021, -1.2);
   return { mode: 'demo', updated: Date.now(), hero: [sol, skr], chains: [sol, r('ethereum', 'ETH', 'Ethereum', 3180, 1.1), r('bitcoin', 'BTC', 'Bitcoin', 98400, 0.6), r('binancecoin', 'BNB', 'BNB', 702, -0.4), r('avalanche-2', 'AVAX', 'Avalanche', 38.2, 3.2), r('sui', 'SUI', 'Sui', 4.1, -2.2), r('tron', 'TRX', 'TRON', 0.27, 0.3), r('the-open-network', 'TON', 'Toncoin', 5.9, 1.5)], tokens: [skr, r('jupiter-exchange-solana', 'JUP', 'Jupiter', 0.82, 4.2), r('bonk', 'BONK', 'Bonk', 0.000028, -3.1), r('dogwifcoin', 'WIF', 'dogwifhat', 1.9, 2.7), r('pyth-network', 'PYTH', 'Pyth', 0.31, 1.9), r('raydium', 'RAY', 'Raydium', 2.6, 0.8)] };
 };
-async function markets() {
+async function markets(force) {
   if (DEMO) return demoMarkets();
-  if (mcache.body && Date.now() - mcache.t < 60000) return mcache.body;
+  if (!force && mcache.body && Date.now() - mcache.t < 60000) return mcache.body;
   if (skrId === null) {
     const c = ((await cg('/search?query=SKR').catch(() => null))?.coins || []).filter((x) => (x.symbol || '').toUpperCase() === 'SKR');
     skrId = (c.find((x) => /seeker/i.test(x.name)) || c.sort((a, b) => (a.market_cap_rank || 1e9) - (b.market_cap_rank || 1e9))[0])?.id || '';
@@ -249,6 +258,67 @@ async function markets() {
   mcache = { t: Date.now(), body };
   return body;
 }
+
+
+// ---------- Vouch names: a wallet signs a memo claiming a name, the proxy verifies it onchain ----------
+const NAME_RE = /^[a-z0-9][a-z0-9-]{1,18}[a-z0-9]$/, RESERVED = new Set(['vouch', 'admin', 'solana', 'seeker', 'coingecko', 'support', 'team', 'official', 'wallet', 'bank', 'superteam', 'solflare', 'phantom']);
+const KV_URL = process.env.UPSTASH_REDIS_REST_URL, KV_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN, MEM = new Map(); // set the Upstash vars so names survive restarts
+async function kv(cmd) {
+  if (!KV_URL) { const [op, k, v, nx] = cmd; if (op === 'GET') return MEM.get(k) ?? null; if (nx === 'NX' && MEM.has(k)) return null; MEM.set(k, v); return 'OK'; }
+  const r = await fetch(KV_URL, { method: 'POST', headers: { authorization: 'Bearer ' + KV_TOKEN }, body: JSON.stringify(cmd) });
+  return (await r.json()).result;
+}
+const nameOf = async (address) => (isAddress(address) ? kv(['GET', 'addr:' + address]) : null);
+const resolveName = (name) => kv(['GET', 'name:' + name]);
+async function nameCheck(raw) {
+  const name = String(raw || '').trim().toLowerCase().replace(/\.vouch$/, '');
+  if (!NAME_RE.test(name)) return { name, valid: false, available: false, reason: 'Use 3 to 20 letters, numbers or hyphens.' };
+  if (RESERVED.has(name)) return { name, valid: true, available: false, reason: 'That name is reserved.' };
+  const owner = await resolveName(name);
+  return { name, valid: true, available: !owner, owner: owner || null };
+}
+async function claimName(raw, address, sig) {
+  const c = await nameCheck(raw), name = c.name;
+  if (!c.valid || !c.available) throw Object.assign(new Error(c.reason || 'That name is taken.'), { status: 409 });
+  if (!isAddress(address) || !sig) throw Object.assign(new Error('Bad claim.'), { status: 400 });
+  if (await nameOf(address)) throw Object.assign(new Error('This wallet already has a name.'), { status: 409 });
+  if (!DEMO) {
+    let ok = false;
+    for (let i = 0; i < 10; i++) {
+      const t = await rpc('getTransaction', [sig, { encoding: 'jsonParsed', commitment: 'confirmed', maxSupportedTransactionVersion: 0 }]).catch(() => null);
+      if (t) { ok = !t.meta?.err && t.transaction.message.accountKeys.some((k) => k.signer && k.pubkey === address) && t.transaction.message.instructions.some((x) => x.program === 'spl-memo' && x.parsed === 'vouch:name:v1:' + name); break; }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    if (!ok) throw Object.assign(new Error('Couldn’t verify the registration transaction yet. Try again in a moment.'), { status: 422 });
+  }
+  if (!(await kv(['SET', 'name:' + name, address, 'NX']))) throw Object.assign(new Error('That name was just taken.'), { status: 409 });
+  await kv(['SET', 'addr:' + address, name]);
+  return { ok: true, name: name + '.vouch' };
+}
+
+// ---------- token X-ray from CoinGecko's onchain data ----------
+const demoXray = (mint) => ({ mint, name: 'Unknown token', symbol: null, image: null, priceUsd: null, liquidityUsd: 3200, poolAgeDays: 2, holders: 41, top10Pct: 88, mintAuthority: 'active', freezeAuthority: null, gtScore: 12, flags: [{ level: 'warn', text: 'Very thin liquidity: about $3,200 across its pools.' }, { level: 'warn', text: 'Brand new: its first pool is only 2 days old.' }, { level: 'warn', text: 'Concentrated: the top 10 holders own 88% of the supply.' }, { level: 'warn', text: 'The creator can still mint more of this token.' }] });
+async function xray(mint) {
+  if (!isAddress(mint)) throw Object.assign(new Error('Invalid token address.'), { status: 400 });
+  if (DEMO) return demoXray(mint);
+  const [info, tok, pools] = await Promise.all(['/info', '', '/pools?page=1'].map((x) => cg('/onchain/networks/solana/tokens/' + mint + x).catch(() => null)));
+  const ia = info?.data?.attributes || {}, ta = tok?.data?.attributes || {}, pa = (pools?.data || []).map((p) => p.attributes || {});
+  const liq = Number(ta.total_reserve_in_usd) || pa.reduce((n, p) => n + (Number(p.reserve_in_usd) || 0), 0) || null;
+  const created = pa.map((p) => Date.parse(p.pool_created_at)).filter(Boolean).sort((a, b) => a - b)[0];
+  const ageDays = created ? Math.floor((Date.now() - created) / 864e5) : null;
+  const top10 = ia.holders?.distribution_percentage?.top_10 != null ? Number(ia.holders.distribution_percentage.top_10) : null;
+  const act = (v) => !!v && !/^(no|none|false|revoked)$/i.test(String(v));
+  const out = { mint, name: ia.name || ta.name || null, symbol: ia.symbol || ta.symbol || null, image: ia.image_url || null, priceUsd: Number(ta.price_usd) || null, liquidityUsd: liq, poolAgeDays: ageDays, holders: ia.holders?.count ?? null, top10Pct: top10, mintAuthority: ia.mint_authority ?? null, freezeAuthority: ia.freeze_authority ?? null, gtScore: ia.gt_score ?? null, flags: [] };
+  const add = (level, text) => out.flags.push({ level, text });
+  if (!out.name && !liq) add('warn', 'CoinGecko has no market data for this token.');
+  if (liq != null && liq < 10000) add('warn', `Very thin liquidity: about $${Math.round(liq).toLocaleString('en')} across its pools.`);
+  if (ageDays != null && ageDays < 7) add('warn', `Brand new: its first pool is only ${ageDays} day${ageDays === 1 ? '' : 's'} old.`);
+  if (top10 != null && top10 >= 60) add('warn', `Concentrated: the top 10 holders own ${Math.round(top10)}% of the supply.`);
+  if (act(out.mintAuthority)) add('warn', 'The creator can still mint more of this token.');
+  if (act(out.freezeAuthority)) add('warn', 'The creator can freeze your balance.');
+  return out;
+}
+if (!DEMO) { markets(true).catch(() => {}); setInterval(() => markets(true).catch(() => {}), 55000); } // keep live prices warm so the app never waits on CoinGecko
 
 // ---------- entry points ----------
 const html = () => { const s = fs.readFileSync(__filename, 'utf8'), a = '/*' + 'HTML', b = 'HTML' + '*/'; return s.slice(s.lastIndexOf(a) + a.length, s.lastIndexOf(b)); };
@@ -277,7 +347,11 @@ if (cmd === 'test') {
       if (u.pathname === '/api/register') return json(res, 200, register(u.searchParams.get('address'), u.searchParams.get('token')));
       if (u.pathname === '/api/push-test' && process.env.PUSH_TEST === '1') { const w = watchers.get(u.searchParams.get('address')); if (w) await pushTo(w.tokens, 'Vouch alert', 'Test alert: if you can read this, alerts work.'); return json(res, 200, { sent: !!w }); }
       if (u.pathname === '/api/markets') return json(res, 200, await markets());
-      if (u.pathname === '/api/health') return json(res, 200, { ok: true, mode: DEMO ? 'demo' : 'live' });
+      if (u.pathname === '/api/xray') return json(res, 200, await xray(u.searchParams.get('mint')));
+      if (u.pathname === '/api/name/check') return json(res, 200, await nameCheck(u.searchParams.get('name')));
+      if (u.pathname === '/api/name/claim') return json(res, 200, await claimName(u.searchParams.get('name'), u.searchParams.get('address'), u.searchParams.get('sig')));
+      if (u.pathname === '/api/name/of') return json(res, 200, { name: (await nameOf(u.searchParams.get('address'))) || null });
+      if (u.pathname === '/api/health') return json(res, 200, { ok: true, mode: DEMO ? 'demo' : 'live', names: KV_URL ? 'persistent' : 'memory' });
       if (u.pathname === '/') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(html()); }
       res.writeHead(404).end('Not found');
     } catch (e) { json(res, e.status || 502, { error: e.message }); }

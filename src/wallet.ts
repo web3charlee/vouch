@@ -31,3 +31,16 @@ export async function sendTransfer(p: { authToken: string; from: string; to: str
     return sig;
   });
 }
+
+// Registers a Vouch name: the wallet signs a memo that says "this address claims this name". The proxy verifies it onchain.
+export async function registerName(p: { authToken: string; address: string; name: string }) {
+  const conn = new Connection(RPC, 'confirmed'), owner = new PublicKey(p.address);
+  const ix = new TransactionInstruction({ programId: new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr'), keys: [{ pubkey: owner, isSigner: true, isWritable: false }], data: Buffer.from('vouch:name:v1:' + p.name) });
+  const { blockhash } = await conn.getLatestBlockhash();
+  const tx = new Transaction({ feePayer: owner, recentBlockhash: blockhash }).add(ix);
+  return transact(async (w: Web3MobileWallet) => {
+    await w.authorize({ chain: CHAIN, identity: ID, auth_token: p.authToken });
+    const [sig] = await w.signAndSendTransactions({ transactions: [tx] });
+    return sig;
+  });
+}
